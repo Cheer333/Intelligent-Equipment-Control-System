@@ -1,0 +1,771 @@
+/**********************************************************************************
+ * ÎÄ¼şÃû  £ºW5500.c
+ * ÃèÊö    £ºW5500 Çı¶¯º¯Êı¿â         
+ * ¿â°æ±¾  £ºST_v3.5
+ * ×÷Õß    £ºÄàÈËÍ¨ĞÅÄ é¿ª·¢ÍÅ¶Ó
+ * ²©¿Í    £ºhttp://nirenelec.blog.163.com
+ * ÌÔ±¦    £ºhttp://nirenelec.taobao.com
+**********************************************************************************/
+
+#include "stm32f10x.h"
+#include "stm32f10x_spi.h"				
+#include "W5500.h"	
+
+/***************----- ÍøÂç²ÎÊı±äÁ¿¶¨Òå -----***************/
+unsigned char Gateway_IP[4];//Íø¹ØIPµØÖ· 
+unsigned char Sub_Mask[4];	//×ÓÍøÑÚÂë 
+unsigned char Phy_Addr[6];	//ÎïÀíµØÖ·(MAC) 
+unsigned char IP_Addr[4];	//±¾»úIPµØÖ· 
+
+unsigned char S0_Port[2];	//¶Ë¿Ú0µÄ¶Ë¿ÚºÅ(5000) 
+unsigned char S0_DIP[4];	//¶Ë¿Ú0Ä¿µÄIPµØÖ· 
+unsigned char S0_DPort[2];	//¶Ë¿Ú0Ä¿µÄ¶Ë¿ÚºÅ(6000) 
+
+unsigned char UDP_DIPR[4];	//UDP(¹ã²¥)Ä£Ê½,Ä¿µÄÖ÷»úIPµØÖ·
+unsigned char UDP_DPORT[2];	//UDP(¹ã²¥)Ä£Ê½,Ä¿µÄÖ÷»ú¶Ë¿ÚºÅ
+
+/***************----- ¶Ë¿ÚµÄÔËĞĞÄ£Ê½ -----***************/
+unsigned char S0_Mode =3;	//¶Ë¿Ú0µÄÔËĞĞÄ£Ê½,0:TCP·şÎñÆ÷Ä£Ê½,1:TCP¿Í»§¶ËÄ£Ê½,2:UDP(¹ã²¥)Ä£Ê½
+#define TCP_SERVER	0x00	//TCP·şÎñÆ÷Ä£Ê½
+#define TCP_CLIENT	0x01	//TCP¿Í»§¶ËÄ£Ê½ 
+#define UDP_MODE	0x02	//UDP(¹ã²¥)Ä£Ê½ 
+
+/***************----- ¶Ë¿ÚµÄÔËĞĞ×´Ì¬ -----***************/
+unsigned char S0_State =0;	//¶Ë¿Ú0×´Ì¬¼ÇÂ¼,1:¶Ë¿ÚÍê³É³õÊ¼»¯,2¶Ë¿ÚÍê³ÉÁ¬½Ó(¿ÉÒÔÕı³£´«ÊäÊı¾İ) 
+#define S_INIT		0x01	//¶Ë¿ÚÍê³É³õÊ¼»¯ 
+#define S_CONN		0x02	//¶Ë¿ÚÍê³ÉÁ¬½Ó,¿ÉÒÔÕı³£´«ÊäÊı¾İ 
+
+/***************----- ¶Ë¿ÚÊÕ·¢Êı¾İµÄ×´Ì¬ -----***************/
+unsigned char S0_Data;		//¶Ë¿Ú0½ÓÊÕºÍ·¢ËÍÊı¾İµÄ×´Ì¬,1:¶Ë¿Ú½ÓÊÕµ½Êı¾İ,2:¶Ë¿Ú·¢ËÍÊı¾İÍê³É 
+#define S_RECEIVE	 0x01	//¶Ë¿Ú½ÓÊÕµ½Ò»¸öÊı¾İ°ü 
+#define S_TRANSMITOK 0x02	//¶Ë¿Ú·¢ËÍÒ»¸öÊı¾İ°üÍê³É 
+
+/***************----- ¶Ë¿ÚÊı¾İ»º³åÇø -----***************/
+unsigned char Rx_Buffer[2048];	//¶Ë¿Ú½ÓÊÕÊı¾İ»º³åÇø 
+unsigned char Tx_Buffer[2048];	//¶Ë¿Ú·¢ËÍÊı¾İ»º³åÇø 
+
+unsigned char W5500_Interrupt;	//W5500ÖĞ¶Ï±êÖ¾(0:ÎŞÖĞ¶Ï,1:ÓĞÖĞ¶Ï)
+
+/*******************************************************************************
+* º¯ÊıÃû  : W5500_GPIO_Configuration
+* ÃèÊö    : W5500 GPIO³õÊ¼»¯ÅäÖÃ
+* ÊäÈë    : ÎŞ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void W5500_GPIO_Configuration(void)
+{
+	GPIO_InitTypeDef  GPIO_InitStructure;	
+
+	/* W5500_RSTÒı½Å³õÊ¼»¯ÅäÖÃ(PC5) */
+	GPIO_InitStructure.GPIO_Pin  = W5500_RST;
+	GPIO_InitStructure.GPIO_Speed=GPIO_Speed_10MHz;
+	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_Out_PP;
+	GPIO_Init(W5500_RST_PORT, &GPIO_InitStructure);
+	GPIO_ResetBits(W5500_RST_PORT, W5500_RST);
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : SPI_Configuration
+* ÃèÊö    : W5500 SPI³õÊ¼»¯ÅäÖÃ(STM32 SPI1)
+* ÊäÈë    : ÎŞ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void SPI_Configuration(void)
+{
+	GPIO_InitTypeDef 	GPIO_InitStructure;
+	SPI_InitTypeDef   	SPI_InitStructure;	   
+
+  	RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_SPI1 | RCC_APB2Periph_AFIO, ENABLE);	
+
+	/* ³õÊ¼»¯SCK¡¢MISO¡¢MOSIÒı½Å */
+	GPIO_InitStructure.GPIO_Pin = GPIO_Pin_5 | GPIO_Pin_6 | GPIO_Pin_7;
+	GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
+	GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;
+	GPIO_Init(GPIOA, &GPIO_InitStructure);
+	GPIO_SetBits(GPIOA,GPIO_Pin_5|GPIO_Pin_6|GPIO_Pin_7);
+
+	/* ³õÊ¼»¯CSÒı½Å */
+	GPIO_InitStructure.GPIO_Pin = W5500_SCS;
+	GPIO_InitStructure.GPIO_Speed=GPIO_Speed_50MHz;
+	GPIO_InitStructure.GPIO_Mode=GPIO_Mode_Out_PP;
+	GPIO_Init(W5500_SCS_PORT, &GPIO_InitStructure);
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS);
+
+	/* ³õÊ¼»¯ÅäÖÃSTM32 SPI1 */
+	SPI_InitStructure.SPI_Direction=SPI_Direction_2Lines_FullDuplex;	//SPIÉèÖÃÎªË«ÏßË«ÏòÈ«Ë«¹¤
+	SPI_InitStructure.SPI_Mode=SPI_Mode_Master;							//ÉèÖÃÎªÖ÷SPI
+	SPI_InitStructure.SPI_DataSize=SPI_DataSize_8b;						//SPI·¢ËÍ½ÓÊÕ8Î»Ö¡½á¹¹
+	SPI_InitStructure.SPI_CPOL=SPI_CPOL_Low;							//Ê±ÖÓĞü¿ÕµÍ
+	SPI_InitStructure.SPI_CPHA=SPI_CPHA_1Edge;							//Êı¾İ²¶»ñÓÚµÚ1¸öÊ±ÖÓÑØ
+	SPI_InitStructure.SPI_NSS=SPI_NSS_Soft;								//NSSÓÉÍâ²¿¹Ü½Å¹ÜÀí
+	SPI_InitStructure.SPI_BaudRatePrescaler=SPI_BaudRatePrescaler_2;	//²¨ÌØÂÊÔ¤·ÖÆµÖµÎª2
+	SPI_InitStructure.SPI_FirstBit=SPI_FirstBit_MSB;					//Êı¾İ´«Êä´ÓMSBÎ»¿ªÊ¼
+	SPI_InitStructure.SPI_CRCPolynomial=7;								//CRC¶àÏîÊ½Îª7
+	SPI_Init(SPI1,&SPI_InitStructure);									//¸ù¾İSPI_InitStructÖĞÖ¸¶¨µÄ²ÎÊı³õÊ¼»¯ÍâÉèSPI1¼Ä´æÆ÷
+
+	SPI_Cmd(SPI1,ENABLE);	//STM32Ê¹ÄÜSPI1
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : SPI1_Send_Byte
+* ÃèÊö    : SPI1·¢ËÍ1¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : dat:´ı·¢ËÍµÄÊı¾İ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void SPI1_Send_Byte(unsigned char dat)
+{
+	SPI_I2S_SendData(SPI1,dat);//Ğ´1¸ö×Ö½ÚÊı¾İ
+	while(SPI_I2S_GetFlagStatus(SPI1, SPI_I2S_FLAG_TXE) == RESET);//µÈ´ıÊı¾İ¼Ä´æÆ÷¿Õ
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : SPI1_Send_Short
+* ÃèÊö    : SPI1·¢ËÍ2¸ö×Ö½ÚÊı¾İ(16Î»)
+* ÊäÈë    : dat:´ı·¢ËÍµÄ16Î»Êı¾İ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void SPI1_Send_Short(unsigned short dat)
+{
+	SPI1_Send_Byte(dat/256);//Ğ´Êı¾İ¸ßÎ»
+	SPI1_Send_Byte(dat);	//Ğ´Êı¾İµÍÎ»
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Write_W5500_1Byte
+* ÃèÊö    : Í¨¹ıSPI1ÏòÖ¸¶¨µØÖ·¼Ä´æÆ÷Ğ´1¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : reg:16Î»¼Ä´æÆ÷µØÖ·,dat:´ıĞ´ÈëµÄÊı¾İ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Write_W5500_1Byte(unsigned short reg, unsigned char dat)
+{
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM1|RWB_WRITE|COMMON_R);//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,1¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡ÔñÍ¨ÓÃ¼Ä´æÆ÷
+	SPI1_Send_Byte(dat);//Ğ´1¸ö×Ö½ÚÊı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Write_W5500_2Byte
+* ÃèÊö    : Í¨¹ıSPI1ÏòÖ¸¶¨µØÖ·¼Ä´æÆ÷Ğ´2¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : reg:16Î»¼Ä´æÆ÷µØÖ·,dat:16Î»´ıĞ´ÈëµÄÊı¾İ(2¸ö×Ö½Ú)
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Write_W5500_2Byte(unsigned short reg, unsigned short dat)
+{
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+		
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM2|RWB_WRITE|COMMON_R);//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,2¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡ÔñÍ¨ÓÃ¼Ä´æÆ÷
+	SPI1_Send_Short(dat);//Ğ´16Î»Êı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Write_W5500_nByte
+* ÃèÊö    : Í¨¹ıSPI1ÏòÖ¸¶¨µØÖ·¼Ä´æÆ÷Ğ´n¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : reg:16Î»¼Ä´æÆ÷µØÖ·,*dat_ptr:´ıĞ´ÈëÊı¾İ»º³åÇøÖ¸Õë,size:´ıĞ´ÈëµÄÊı¾İ³¤¶È
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Write_W5500_nByte(unsigned short reg, unsigned char *dat_ptr, unsigned short size)
+{
+	unsigned short i;
+
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½	
+		
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(VDM|RWB_WRITE|COMMON_R);//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,N¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡ÔñÍ¨ÓÃ¼Ä´æÆ÷
+
+	for(i=0;i<size;i++)//Ñ­»·½«»º³åÇøµÄsize¸ö×Ö½ÚÊı¾İĞ´ÈëW5500
+	{
+		SPI1_Send_Byte(*dat_ptr++);//Ğ´Ò»¸ö×Ö½ÚÊı¾İ
+	}
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Write_W5500_SOCK_1Byte
+* ÃèÊö    : Í¨¹ıSPI1ÏòÖ¸¶¨¶Ë¿Ú¼Ä´æÆ÷Ğ´1¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : s:¶Ë¿ÚºÅ,reg:16Î»¼Ä´æÆ÷µØÖ·,dat:´ıĞ´ÈëµÄÊı¾İ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Write_W5500_SOCK_1Byte(SOCKET s, unsigned short reg, unsigned char dat)
+{
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½	
+		
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM1|RWB_WRITE|(s*0x20+0x08));//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,1¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+	SPI1_Send_Byte(dat);//Ğ´1¸ö×Ö½ÚÊı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Write_W5500_SOCK_2Byte
+* ÃèÊö    : Í¨¹ıSPI1ÏòÖ¸¶¨¶Ë¿Ú¼Ä´æÆ÷Ğ´2¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : s:¶Ë¿ÚºÅ,reg:16Î»¼Ä´æÆ÷µØÖ·,dat:16Î»´ıĞ´ÈëµÄÊı¾İ(2¸ö×Ö½Ú)
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Write_W5500_SOCK_2Byte(SOCKET s, unsigned short reg, unsigned short dat)
+{
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+			
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM2|RWB_WRITE|(s*0x20+0x08));//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,2¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+	SPI1_Send_Short(dat);//Ğ´16Î»Êı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Write_W5500_SOCK_4Byte
+* ÃèÊö    : Í¨¹ıSPI1ÏòÖ¸¶¨¶Ë¿Ú¼Ä´æÆ÷Ğ´4¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : s:¶Ë¿ÚºÅ,reg:16Î»¼Ä´æÆ÷µØÖ·,*dat_ptr:´ıĞ´ÈëµÄ4¸ö×Ö½Ú»º³åÇøÖ¸Õë
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Write_W5500_SOCK_4Byte(SOCKET s, unsigned short reg, unsigned char *dat_ptr)
+{
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+			
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM4|RWB_WRITE|(s*0x20+0x08));//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,4¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+
+	SPI1_Send_Byte(*dat_ptr++);//Ğ´µÚ1¸ö×Ö½ÚÊı¾İ
+	SPI1_Send_Byte(*dat_ptr++);//Ğ´µÚ2¸ö×Ö½ÚÊı¾İ
+	SPI1_Send_Byte(*dat_ptr++);//Ğ´µÚ3¸ö×Ö½ÚÊı¾İ
+	SPI1_Send_Byte(*dat_ptr++);//Ğ´µÚ4¸ö×Ö½ÚÊı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Read_W5500_1Byte
+* ÃèÊö    : ¶ÁW5500Ö¸¶¨µØÖ·¼Ä´æÆ÷µÄ1¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : reg:16Î»¼Ä´æÆ÷µØÖ·
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ¶ÁÈ¡µ½¼Ä´æÆ÷µÄ1¸ö×Ö½ÚÊı¾İ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+unsigned char Read_W5500_1Byte(unsigned short reg)
+{
+	unsigned char i;
+
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+			
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM1|RWB_READ|COMMON_R);//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,1¸ö×Ö½ÚÊı¾İ³¤¶È,¶ÁÊı¾İ,Ñ¡ÔñÍ¨ÓÃ¼Ä´æÆ÷
+
+	i=SPI_I2S_ReceiveData(SPI1);
+	SPI1_Send_Byte(0x00);//·¢ËÍÒ»¸öÑÆÊı¾İ
+	i=SPI_I2S_ReceiveData(SPI1);//¶ÁÈ¡1¸ö×Ö½ÚÊı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎª¸ßµçÆ½
+	return i;//·µ»Ø¶ÁÈ¡µ½µÄ¼Ä´æÆ÷Êı¾İ
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Read_W5500_SOCK_1Byte
+* ÃèÊö    : ¶ÁW5500Ö¸¶¨¶Ë¿Ú¼Ä´æÆ÷µÄ1¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : s:¶Ë¿ÚºÅ,reg:16Î»¼Ä´æÆ÷µØÖ·
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ¶ÁÈ¡µ½¼Ä´æÆ÷µÄ1¸ö×Ö½ÚÊı¾İ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+unsigned char Read_W5500_SOCK_1Byte(SOCKET s, unsigned short reg)
+{
+	unsigned char i;
+
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+			
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM1|RWB_READ|(s*0x20+0x08));//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,1¸ö×Ö½ÚÊı¾İ³¤¶È,¶ÁÊı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+
+	i=SPI_I2S_ReceiveData(SPI1);
+	SPI1_Send_Byte(0x00);//·¢ËÍÒ»¸öÑÆÊı¾İ
+	i=SPI_I2S_ReceiveData(SPI1);//¶ÁÈ¡1¸ö×Ö½ÚÊı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎª¸ßµçÆ½
+	return i;//·µ»Ø¶ÁÈ¡µ½µÄ¼Ä´æÆ÷Êı¾İ
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Read_W5500_SOCK_2Byte
+* ÃèÊö    : ¶ÁW5500Ö¸¶¨¶Ë¿Ú¼Ä´æÆ÷µÄ2¸ö×Ö½ÚÊı¾İ
+* ÊäÈë    : s:¶Ë¿ÚºÅ,reg:16Î»¼Ä´æÆ÷µØÖ·
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ¶ÁÈ¡µ½¼Ä´æÆ÷µÄ2¸ö×Ö½ÚÊı¾İ(16Î»)
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+unsigned short Read_W5500_SOCK_2Byte(SOCKET s, unsigned short reg)
+{
+	unsigned short i;
+
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+			
+	SPI1_Send_Short(reg);//Í¨¹ıSPI1Ğ´16Î»¼Ä´æÆ÷µØÖ·
+	SPI1_Send_Byte(FDM2|RWB_READ|(s*0x20+0x08));//Í¨¹ıSPI1Ğ´¿ØÖÆ×Ö½Ú,2¸ö×Ö½ÚÊı¾İ³¤¶È,¶ÁÊı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+
+	i=SPI_I2S_ReceiveData(SPI1);
+	SPI1_Send_Byte(0x00);//·¢ËÍÒ»¸öÑÆÊı¾İ
+	i=SPI_I2S_ReceiveData(SPI1);//¶ÁÈ¡¸ßÎ»Êı¾İ
+	SPI1_Send_Byte(0x00);//·¢ËÍÒ»¸öÑÆÊı¾İ
+	i*=256;
+	i+=SPI_I2S_ReceiveData(SPI1);//¶ÁÈ¡µÍÎ»Êı¾İ
+
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎª¸ßµçÆ½
+	return i;//·µ»Ø¶ÁÈ¡µ½µÄ¼Ä´æÆ÷Êı¾İ
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Read_SOCK_Data_Buffer
+* ÃèÊö    : ´ÓW5500½ÓÊÕÊı¾İ»º³åÇøÖĞ¶ÁÈ¡Êı¾İ
+* ÊäÈë    : s:¶Ë¿ÚºÅ,*dat_ptr:Êı¾İ±£´æ»º³åÇøÖ¸Õë
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ¶ÁÈ¡µ½µÄÊı¾İ³¤¶È,rx_size¸ö×Ö½Ú
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+unsigned short Read_SOCK_Data_Buffer(SOCKET s, unsigned char *dat_ptr)
+{
+	unsigned short rx_size;
+	unsigned short offset, offset1;
+	unsigned short i;
+	unsigned char j;
+
+	rx_size=Read_W5500_SOCK_2Byte(s,Sn_RX_RSR);
+	if(rx_size==0) return 0;//Ã»½ÓÊÕµ½Êı¾İÔò·µ»Ø
+	if(rx_size>1460) rx_size=1460;
+
+	offset=Read_W5500_SOCK_2Byte(s,Sn_RX_RD);
+	offset1=offset;
+	offset&=(S_RX_SIZE-1);//¼ÆËãÊµ¼ÊµÄÎïÀíµØÖ·
+
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+
+	SPI1_Send_Short(offset);//Ğ´16Î»µØÖ·
+	SPI1_Send_Byte(VDM|RWB_READ|(s*0x20+0x18));//Ğ´¿ØÖÆ×Ö½Ú,N¸ö×Ö½ÚÊı¾İ³¤¶È,¶ÁÊı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+	j=SPI_I2S_ReceiveData(SPI1);
+	
+	if((offset+rx_size)<S_RX_SIZE)//Èç¹û×î´óµØÖ·Î´³¬¹ıW5500½ÓÊÕ»º³åÇø¼Ä´æÆ÷µÄ×î´óµØÖ·
+	{
+		for(i=0;i<rx_size;i++)//Ñ­»·¶ÁÈ¡rx_size¸ö×Ö½ÚÊı¾İ
+		{
+			SPI1_Send_Byte(0x00);//·¢ËÍÒ»¸öÑÆÊı¾İ
+			j=SPI_I2S_ReceiveData(SPI1);//¶ÁÈ¡1¸ö×Ö½ÚÊı¾İ
+			*dat_ptr=j;//½«¶ÁÈ¡µ½µÄÊı¾İ±£´æµ½Êı¾İ±£´æ»º³åÇø
+			dat_ptr++;//Êı¾İ±£´æ»º³åÇøÖ¸ÕëµØÖ·×ÔÔö1
+		}
+	}
+	else//Èç¹û×î´óµØÖ·³¬¹ıW5500½ÓÊÕ»º³åÇø¼Ä´æÆ÷µÄ×î´óµØÖ·
+	{
+		offset=S_RX_SIZE-offset;
+		for(i=0;i<offset;i++)//Ñ­»·¶ÁÈ¡³öÇ°offset¸ö×Ö½ÚÊı¾İ
+		{
+			SPI1_Send_Byte(0x00);//·¢ËÍÒ»¸öÑÆÊı¾İ
+			j=SPI_I2S_ReceiveData(SPI1);//¶ÁÈ¡1¸ö×Ö½ÚÊı¾İ
+			*dat_ptr=j;//½«¶ÁÈ¡µ½µÄÊı¾İ±£´æµ½Êı¾İ±£´æ»º³åÇø
+			dat_ptr++;//Êı¾İ±£´æ»º³åÇøÖ¸ÕëµØÖ·×ÔÔö1
+		}
+		GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+
+		GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+
+		SPI1_Send_Short(0x00);//Ğ´16Î»µØÖ·
+		SPI1_Send_Byte(VDM|RWB_READ|(s*0x20+0x18));//Ğ´¿ØÖÆ×Ö½Ú,N¸ö×Ö½ÚÊı¾İ³¤¶È,¶ÁÊı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+		j=SPI_I2S_ReceiveData(SPI1);
+
+		for(;i<rx_size;i++)//Ñ­»·¶ÁÈ¡ºórx_size-offset¸ö×Ö½ÚÊı¾İ
+		{
+			SPI1_Send_Byte(0x00);//·¢ËÍÒ»¸öÑÆÊı¾İ
+			j=SPI_I2S_ReceiveData(SPI1);//¶ÁÈ¡1¸ö×Ö½ÚÊı¾İ
+			*dat_ptr=j;//½«¶ÁÈ¡µ½µÄÊı¾İ±£´æµ½Êı¾İ±£´æ»º³åÇø
+			dat_ptr++;//Êı¾İ±£´æ»º³åÇøÖ¸ÕëµØÖ·×ÔÔö1
+		}
+	}
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+
+	offset1+=rx_size;//¸üĞÂÊµ¼ÊÎïÀíµØÖ·,¼´ÏÂ´Î¶ÁÈ¡½ÓÊÕµ½µÄÊı¾İµÄÆğÊ¼µØÖ·
+	Write_W5500_SOCK_2Byte(s, Sn_RX_RD, offset1);
+	Write_W5500_SOCK_1Byte(s, Sn_CR, RECV);//·¢ËÍÆô¶¯½ÓÊÕÃüÁî
+	return rx_size;//·µ»Ø½ÓÊÕµ½Êı¾İµÄ³¤¶È
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Write_SOCK_Data_Buffer
+* ÃèÊö    : ½«Êı¾İĞ´ÈëW5500µÄÊı¾İ·¢ËÍ»º³åÇø
+* ÊäÈë    : s:¶Ë¿ÚºÅ,*dat_ptr:Êı¾İ±£´æ»º³åÇøÖ¸Õë,size:´ıĞ´ÈëÊı¾İµÄ³¤¶È
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Write_SOCK_Data_Buffer(SOCKET s, unsigned char *dat_ptr, unsigned short size)
+{
+	unsigned short offset,offset1;
+	unsigned short i;
+
+	//Èç¹ûÊÇUDPÄ£Ê½,¿ÉÒÔÔÚ´ËÉèÖÃÄ¿µÄÖ÷»úµÄIPºÍ¶Ë¿ÚºÅ
+	if((Read_W5500_SOCK_1Byte(s,Sn_MR)&0x0f) == SOCK_UDP)//Èç¹ûSocket´ò¿ªÊ§°Ü
+	{		
+		Write_W5500_SOCK_4Byte(s, Sn_DIPR, UDP_DIPR);//ÉèÖÃÄ¿µÄÖ÷»úIP  		
+		Write_W5500_SOCK_2Byte(s, Sn_DPORTR, UDP_DPORT[0]*256+UDP_DPORT[1]);//ÉèÖÃÄ¿µÄÖ÷»ú¶Ë¿ÚºÅ				
+	}
+
+	offset=Read_W5500_SOCK_2Byte(s,Sn_TX_WR);
+	offset1=offset;
+	offset&=(S_TX_SIZE-1);//¼ÆËãÊµ¼ÊµÄÎïÀíµØÖ·
+
+	GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+
+	SPI1_Send_Short(offset);//Ğ´16Î»µØÖ·
+	SPI1_Send_Byte(VDM|RWB_WRITE|(s*0x20+0x10));//Ğ´¿ØÖÆ×Ö½Ú,N¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+
+	if((offset+size)<S_TX_SIZE)//Èç¹û×î´óµØÖ·Î´³¬¹ıW5500·¢ËÍ»º³åÇø¼Ä´æÆ÷µÄ×î´óµØÖ·
+	{
+		for(i=0;i<size;i++)//Ñ­»·Ğ´Èësize¸ö×Ö½ÚÊı¾İ
+		{
+			SPI1_Send_Byte(*dat_ptr++);//Ğ´ÈëÒ»¸ö×Ö½ÚµÄÊı¾İ		
+		}
+	}
+	else//Èç¹û×î´óµØÖ·³¬¹ıW5500·¢ËÍ»º³åÇø¼Ä´æÆ÷µÄ×î´óµØÖ·
+	{
+		offset=S_TX_SIZE-offset;
+		for(i=0;i<offset;i++)//Ñ­»·Ğ´ÈëÇ°offset¸ö×Ö½ÚÊı¾İ
+		{
+			SPI1_Send_Byte(*dat_ptr++);//Ğ´ÈëÒ»¸ö×Ö½ÚµÄÊı¾İ
+		}
+		GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+
+		GPIO_ResetBits(W5500_SCS_PORT, W5500_SCS);//ÖÃW5500µÄSCSÎªµÍµçÆ½
+
+		SPI1_Send_Short(0x00);//Ğ´16Î»µØÖ·
+		SPI1_Send_Byte(VDM|RWB_WRITE|(s*0x20+0x10));//Ğ´¿ØÖÆ×Ö½Ú,N¸ö×Ö½ÚÊı¾İ³¤¶È,Ğ´Êı¾İ,Ñ¡Ôñ¶Ë¿ÚsµÄ¼Ä´æÆ÷
+
+		for(;i<size;i++)//Ñ­»·Ğ´Èësize-offset¸ö×Ö½ÚÊı¾İ
+		{
+			SPI1_Send_Byte(*dat_ptr++);//Ğ´ÈëÒ»¸ö×Ö½ÚµÄÊı¾İ
+		}
+	}
+	GPIO_SetBits(W5500_SCS_PORT, W5500_SCS); //ÖÃW5500µÄSCSÎª¸ßµçÆ½
+
+	offset1+=size;//¸üĞÂÊµ¼ÊÎïÀíµØÖ·,¼´ÏÂ´ÎĞ´´ı·¢ËÍÊı¾İµ½·¢ËÍÊı¾İ»º³åÇøµÄÆğÊ¼µØÖ·
+	Write_W5500_SOCK_2Byte(s, Sn_TX_WR, offset1);
+	Write_W5500_SOCK_1Byte(s, Sn_CR, SEND);//·¢ËÍÆô¶¯·¢ËÍÃüÁî				
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : W5500_Hardware_Reset
+* ÃèÊö    : Ó²¼ş¸´Î»W5500
+* ÊäÈë    : ÎŞ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : W5500µÄ¸´Î»Òı½Å±£³ÖµÍµçÆ½ÖÁÉÙ500usÒÔÉÏ,²ÅÄÜÖØÎ§W5500
+*******************************************************************************/
+void W5500_Hardware_Reset(void)
+{
+	GPIO_ResetBits(W5500_RST_PORT, W5500_RST);//¸´Î»Òı½ÅÀ­µÍ
+	Delay(50);
+	GPIO_SetBits(W5500_RST_PORT, W5500_RST);//¸´Î»Òı½ÅÀ­¸ß
+	Delay(200);
+	while((Read_W5500_1Byte(PHYCFGR)&LINK)==0);//µÈ´ıÒÔÌ«ÍøÁ¬½ÓÍê³É
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : W5500_Init
+* ÃèÊö    : ³õÊ¼»¯W5500¼Ä´æÆ÷º¯Êı
+* ÊäÈë    : ÎŞ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÔÚÊ¹ÓÃW5500Ö®Ç°£¬ÏÈ¶ÔW5500³õÊ¼»¯
+*******************************************************************************/
+void W5500_Init(void)
+{
+	u8 i=0;
+
+	Write_W5500_1Byte(MR, RST);//Èí¼ş¸´Î»W5500,ÖÃ1ÓĞĞ§,¸´Î»ºó×Ô¶¯Çå0
+	Delay(10);//ÑÓÊ±10ms,×Ô¼º¶¨Òå¸Ãº¯Êı
+
+	//ÉèÖÃÍø¹Ø(Gateway)µÄIPµØÖ·,Gateway_IPÎª4×Ö½Úunsigned charÊı×é,×Ô¼º¶¨Òå 
+	//Ê¹ÓÃÍø¹Ø¿ÉÒÔÊ¹Í¨ĞÅÍ»ÆÆ×ÓÍøµÄ¾ÖÏŞ£¬Í¨¹ıÍø¹Ø¿ÉÒÔ·ÃÎÊµ½ÆäËü×ÓÍø»ò½øÈëInternet
+	Write_W5500_nByte(GAR, Gateway_IP, 4);
+			
+	//ÉèÖÃ×ÓÍøÑÚÂë(MASK)Öµ,SUB_MASKÎª4×Ö½Úunsigned charÊı×é,×Ô¼º¶¨Òå
+	//×ÓÍøÑÚÂëÓÃÓÚ×ÓÍøÔËËã
+	Write_W5500_nByte(SUBR,Sub_Mask,4);		
+	
+	//ÉèÖÃÎïÀíµØÖ·,PHY_ADDRÎª6×Ö½Úunsigned charÊı×é,×Ô¼º¶¨Òå,ÓÃÓÚÎ¨Ò»±êÊ¶ÍøÂçÉè±¸µÄÎïÀíµØÖ·Öµ
+	//¸ÃµØÖ·ÖµĞèÒªµ½IEEEÉêÇë£¬°´ÕÕOUIµÄ¹æ¶¨£¬Ç°3¸ö×Ö½ÚÎª³§ÉÌ´úÂë£¬ºóÈı¸ö×Ö½ÚÎª²úÆ·ĞòºÅ
+	//Èç¹û×Ô¼º¶¨ÒåÎïÀíµØÖ·£¬×¢ÒâµÚÒ»¸ö×Ö½Ú±ØĞëÎªÅ¼Êı
+	Write_W5500_nByte(SHAR,Phy_Addr,6);		
+
+	//ÉèÖÃ±¾»úµÄIPµØÖ·,IP_ADDRÎª4×Ö½Úunsigned charÊı×é,×Ô¼º¶¨Òå
+	//×¢Òâ£¬Íø¹ØIP±ØĞëÓë±¾»úIPÊôÓÚÍ¬Ò»¸ö×ÓÍø£¬·ñÔò±¾»ú½«ÎŞ·¨ÕÒµ½Íø¹Ø
+	Write_W5500_nByte(SIPR,IP_Addr,4);		
+	
+	//ÉèÖÃ·¢ËÍ»º³åÇøºÍ½ÓÊÕ»º³åÇøµÄ´óĞ¡£¬²Î¿¼W5500Êı¾İÊÖ²á
+	for(i=0;i<8;i++)
+	{
+		Write_W5500_SOCK_1Byte(i,Sn_RXBUF_SIZE, 0x02);//Socket Rx memory size=2k
+		Write_W5500_SOCK_1Byte(i,Sn_TXBUF_SIZE, 0x02);//Socket Tx mempry size=2k
+	}
+
+	//ÉèÖÃÖØÊÔÊ±¼ä£¬Ä¬ÈÏÎª2000(200ms) 
+	//Ã¿Ò»µ¥Î»ÊıÖµÎª100Î¢Ãë,³õÊ¼»¯Ê±ÖµÉèÎª2000(0x07D0),µÈÓÚ200ºÁÃë
+	Write_W5500_2Byte(RTR, 0x07d0);
+
+	//ÉèÖÃÖØÊÔ´ÎÊı£¬Ä¬ÈÏÎª8´Î 
+	//Èç¹ûÖØ·¢µÄ´ÎÊı³¬¹ıÉè¶¨Öµ,Ôò²úÉú³¬Ê±ÖĞ¶Ï(Ïà¹ØµÄ¶Ë¿ÚÖĞ¶Ï¼Ä´æÆ÷ÖĞµÄSn_IR ³¬Ê±Î»(TIMEOUT)ÖÃ¡°1¡±)
+	Write_W5500_1Byte(RCR,8);
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Detect_Gateway
+* ÃèÊö    : ¼ì²éÍø¹Ø·şÎñÆ÷
+* ÊäÈë    : ÎŞ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ³É¹¦·µ»ØTRUE(0xFF),Ê§°Ü·µ»ØFALSE(0x00)
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+unsigned char Detect_Gateway(void)
+{
+	unsigned char ip_adde[4];
+	ip_adde[0]=IP_Addr[0]+1;
+	ip_adde[1]=IP_Addr[1]+1;
+	ip_adde[2]=IP_Addr[2]+1;
+	ip_adde[3]=IP_Addr[3]+1;
+
+	//¼ì²éÍø¹Ø¼°»ñÈ¡Íø¹ØµÄÎïÀíµØÖ·
+	Write_W5500_SOCK_4Byte(0,Sn_DIPR,ip_adde);//ÏòÄ¿µÄµØÖ·¼Ä´æÆ÷Ğ´ÈëÓë±¾»úIP²»Í¬µÄIPÖµ
+	Write_W5500_SOCK_1Byte(0,Sn_MR,MR_TCP);//ÉèÖÃsocketÎªTCPÄ£Ê½
+	Write_W5500_SOCK_1Byte(0,Sn_CR,OPEN);//´ò¿ªSocket	
+	Delay(5);//ÑÓÊ±5ms 	
+	
+	if(Read_W5500_SOCK_1Byte(0,Sn_SR) != SOCK_INIT)//Èç¹ûsocket´ò¿ªÊ§°Ü
+	{
+		Write_W5500_SOCK_1Byte(0,Sn_CR,CLOSE);//´ò¿ª²»³É¹¦,¹Ø±ÕSocket
+		return FALSE;//·µ»ØFALSE(0x00)
+	}
+
+	Write_W5500_SOCK_1Byte(0,Sn_CR,CONNECT);//ÉèÖÃSocketÎªConnectÄ£Ê½						
+
+	do
+	{
+		u8 j=0;
+		j=Read_W5500_SOCK_1Byte(0,Sn_IR);//¶ÁÈ¡Socket0ÖĞ¶Ï±êÖ¾¼Ä´æÆ÷
+		if(j!=0)
+		Write_W5500_SOCK_1Byte(0,Sn_IR,j);
+		Delay(5);//ÑÓÊ±5ms 
+		if((j&IR_TIMEOUT) == IR_TIMEOUT)
+		{
+			return FALSE;	
+		}
+		else if(Read_W5500_SOCK_1Byte(0,Sn_DHAR) != 0xff)
+		{
+			Write_W5500_SOCK_1Byte(0,Sn_CR,CLOSE);//¹Ø±ÕSocket
+			return TRUE;							
+		}
+	}while(1);
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Socket_Init
+* ÃèÊö    : Ö¸¶¨Socket(0~7)³õÊ¼»¯
+* ÊäÈë    : s:´ı³õÊ¼»¯µÄ¶Ë¿Ú
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void Socket_Init(SOCKET s)
+{
+	//ÉèÖÃ·ÖÆ¬³¤¶È£¬²Î¿¼W5500Êı¾İÊÖ²á£¬¸ÃÖµ¿ÉÒÔ²»ĞŞ¸Ä	
+	Write_W5500_SOCK_2Byte(0, Sn_MSSR, 1460);//×î´ó·ÖÆ¬×Ö½ÚÊı=1460(0x5b4)
+	//ÉèÖÃÖ¸¶¨¶Ë¿Ú
+	switch(s)
+	{
+		case 0:
+			//ÉèÖÃ¶Ë¿Ú0µÄ¶Ë¿ÚºÅ
+			Write_W5500_SOCK_2Byte(0, Sn_PORT, S0_Port[0]*256+S0_Port[1]);		
+			
+			break;
+
+		case 1:
+			break;
+
+		case 2:
+			break;
+
+		case 3:
+			break;
+
+		case 4:
+			break;
+
+		case 5:
+			break;
+
+		case 6:
+			break;
+
+		case 7:
+			break;
+
+		default:
+			break;
+	}
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Socket_Connect
+* ÃèÊö    : ÉèÖÃÖ¸¶¨Socket(0~7)Îª¿Í»§¶ËÓëÔ¶³Ì·şÎñÆ÷Á¬½Ó
+* ÊäÈë    : s:´ıÉè¶¨µÄ¶Ë¿Ú
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ³É¹¦·µ»ØTRUE(0xFF),Ê§°Ü·µ»ØFALSE(0x00)
+* ËµÃ÷    : µ±±¾»úSocket¹¤×÷ÔÚ¿Í»§¶ËÄ£Ê½Ê±,ÒıÓÃ¸Ã³ÌĞò,ÓëÔ¶³Ì·şÎñÆ÷½¨Á¢Á¬½Ó
+*			Èç¹ûÆô¶¯Á¬½Óºó³öÏÖ³¬Ê±ÖĞ¶Ï£¬ÔòÓë·şÎñÆ÷Á¬½ÓÊ§°Ü,ĞèÒªÖØĞÂµ÷ÓÃ¸Ã³ÌĞòÁ¬½Ó
+*			¸Ã³ÌĞòÃ¿µ÷ÓÃÒ»´Î,¾ÍÓë·şÎñÆ÷²úÉúÒ»´ÎÁ¬½Ó
+*******************************************************************************/
+unsigned char Socket_Connect(SOCKET s)
+{
+	Write_W5500_SOCK_1Byte(s,Sn_MR,MR_TCP);//ÉèÖÃsocketÎªTCPÄ£Ê½
+	Write_W5500_SOCK_1Byte(s,Sn_CR,OPEN);//´ò¿ªSocket
+	Delay(5);//ÑÓÊ±5ms
+	if(Read_W5500_SOCK_1Byte(s,Sn_SR)!=SOCK_INIT)//Èç¹ûsocket´ò¿ªÊ§°Ü
+	{
+		Write_W5500_SOCK_1Byte(s,Sn_CR,CLOSE);//´ò¿ª²»³É¹¦,¹Ø±ÕSocket
+		return FALSE;//·µ»ØFALSE(0x00)
+	}
+	Write_W5500_SOCK_1Byte(s,Sn_CR,CONNECT);//ÉèÖÃSocketÎªConnectÄ£Ê½
+	return TRUE;//·µ»ØTRUE,ÉèÖÃ³É¹¦
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Socket_Listen
+* ÃèÊö    : ÉèÖÃÖ¸¶¨Socket(0~7)×÷Îª·şÎñÆ÷µÈ´ıÔ¶³ÌÖ÷»úµÄÁ¬½Ó
+* ÊäÈë    : s:´ıÉè¶¨µÄ¶Ë¿Ú
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ³É¹¦·µ»ØTRUE(0xFF),Ê§°Ü·µ»ØFALSE(0x00)
+* ËµÃ÷    : µ±±¾»úSocket¹¤×÷ÔÚ·şÎñÆ÷Ä£Ê½Ê±,ÒıÓÃ¸Ã³ÌĞò,µÈµÈÔ¶³ÌÖ÷»úµÄÁ¬½Ó
+*			¸Ã³ÌĞòÖ»µ÷ÓÃÒ»´Î,¾ÍÊ¹W5500ÉèÖÃÎª·şÎñÆ÷Ä£Ê½
+*******************************************************************************/
+unsigned char Socket_Listen(SOCKET s)
+{
+	Write_W5500_SOCK_1Byte(s,Sn_MR,MR_TCP);//ÉèÖÃsocketÎªTCPÄ£Ê½ 
+	Write_W5500_SOCK_1Byte(s,Sn_CR,OPEN);//´ò¿ªSocket	
+	Delay(5);//ÑÓÊ±5ms
+	if(Read_W5500_SOCK_1Byte(s,Sn_SR)!=SOCK_INIT)//Èç¹ûsocket´ò¿ªÊ§°Ü
+	{
+		Write_W5500_SOCK_1Byte(s,Sn_CR,CLOSE);//´ò¿ª²»³É¹¦,¹Ø±ÕSocket
+		return FALSE;//·µ»ØFALSE(0x00)
+	}	
+	Write_W5500_SOCK_1Byte(s,Sn_CR,LISTEN);//ÉèÖÃSocketÎªÕìÌıÄ£Ê½	
+	Delay(5);//ÑÓÊ±5ms
+	if(Read_W5500_SOCK_1Byte(s,Sn_SR)!=SOCK_LISTEN)//Èç¹ûsocketÉèÖÃÊ§°Ü
+	{
+		Write_W5500_SOCK_1Byte(s,Sn_CR,CLOSE);//ÉèÖÃ²»³É¹¦,¹Ø±ÕSocket
+		return FALSE;//·µ»ØFALSE(0x00)
+	}
+
+	return TRUE;
+
+	//ÖÁ´ËÍê³ÉÁËSocketµÄ´ò¿ªºÍÉèÖÃÕìÌı¹¤×÷,ÖÁÓÚÔ¶³Ì¿Í»§¶ËÊÇ·ñÓëËü½¨Á¢Á¬½Ó,ÔòĞèÒªµÈ´ıSocketÖĞ¶Ï£¬
+	//ÒÔÅĞ¶ÏSocketµÄÁ¬½ÓÊÇ·ñ³É¹¦¡£²Î¿¼W5500Êı¾İÊÖ²áµÄSocketÖĞ¶Ï×´Ì¬
+	//ÔÚ·şÎñÆ÷ÕìÌıÄ£Ê½²»ĞèÒªÉèÖÃÄ¿µÄIPºÍÄ¿µÄ¶Ë¿ÚºÅ
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : Socket_UDP
+* ÃèÊö    : ÉèÖÃÖ¸¶¨Socket(0~7)ÎªUDPÄ£Ê½
+* ÊäÈë    : s:´ıÉè¶¨µÄ¶Ë¿Ú
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ³É¹¦·µ»ØTRUE(0xFF),Ê§°Ü·µ»ØFALSE(0x00)
+* ËµÃ÷    : Èç¹ûSocket¹¤×÷ÔÚUDPÄ£Ê½,ÒıÓÃ¸Ã³ÌĞò,ÔÚUDPÄ£Ê½ÏÂ,SocketÍ¨ĞÅ²»ĞèÒª½¨Á¢Á¬½Ó
+*			¸Ã³ÌĞòÖ»µ÷ÓÃÒ»´Î£¬¾ÍÊ¹W5500ÉèÖÃÎªUDPÄ£Ê½
+*******************************************************************************/
+unsigned char Socket_UDP(SOCKET s)
+{
+	Write_W5500_SOCK_1Byte(s,Sn_MR,MR_UDP);//ÉèÖÃSocketÎªUDPÄ£Ê½*/
+	Write_W5500_SOCK_1Byte(s,Sn_CR,OPEN);//´ò¿ªSocket*/
+	Delay(5);//ÑÓÊ±5ms
+	if(Read_W5500_SOCK_1Byte(s,Sn_SR)!=SOCK_UDP)//Èç¹ûSocket´ò¿ªÊ§°Ü
+	{
+		Write_W5500_SOCK_1Byte(s,Sn_CR,CLOSE);//´ò¿ª²»³É¹¦,¹Ø±ÕSocket
+		return FALSE;//·µ»ØFALSE(0x00)
+	}
+	else
+		return TRUE;
+
+	//ÖÁ´ËÍê³ÉÁËSocketµÄ´ò¿ªºÍUDPÄ£Ê½ÉèÖÃ,ÔÚÕâÖÖÄ£Ê½ÏÂËü²»ĞèÒªÓëÔ¶³ÌÖ÷»ú½¨Á¢Á¬½Ó
+	//ÒòÎªSocket²»ĞèÒª½¨Á¢Á¬½Ó,ËùÒÔÔÚ·¢ËÍÊı¾İÇ°¶¼¿ÉÒÔÉèÖÃÄ¿µÄÖ÷»úIPºÍÄ¿µÄSocketµÄ¶Ë¿ÚºÅ
+	//Èç¹ûÄ¿µÄÖ÷»úIPºÍÄ¿µÄSocketµÄ¶Ë¿ÚºÅÊÇ¹Ì¶¨µÄ,ÔÚÔËĞĞ¹ı³ÌÖĞÃ»ÓĞ¸Ä±ä,ÄÇÃ´Ò²¿ÉÒÔÔÚÕâÀïÉèÖÃ
+}
+
+/*******************************************************************************
+* º¯ÊıÃû  : W5500_Interrupt_Process
+* ÃèÊö    : W5500ÖĞ¶Ï´¦Àí³ÌĞò¿ò¼Ü
+* ÊäÈë    : ÎŞ
+* Êä³ö    : ÎŞ
+* ·µ»ØÖµ  : ÎŞ
+* ËµÃ÷    : ÎŞ
+*******************************************************************************/
+void W5500_Interrupt_Process(void)
+{
+	unsigned char i,j;
+
+IntDispose:
+
+	i=Read_W5500_1Byte(SIR);//¶ÁÈ¡¶Ë¿ÚÖĞ¶Ï±êÖ¾¼Ä´æÆ÷	
+	if((i & S0_INT) == S0_INT)//Socket0ÊÂ¼ş´¦Àí 
+	{
+		j=Read_W5500_SOCK_1Byte(0,Sn_IR);//¶ÁÈ¡Socket0ÖĞ¶Ï±êÖ¾¼Ä´æÆ÷
+		Write_W5500_SOCK_1Byte(0,Sn_IR,j);
+		if(j&IR_CON)//ÔÚTCPÄ£Ê½ÏÂ,Socket0³É¹¦Á¬½Ó 
+		{
+			S0_State|=S_CONN;//ÍøÂçÁ¬½Ó×´Ì¬0x02,¶Ë¿ÚÍê³ÉÁ¬½Ó£¬¿ÉÒÔÕı³£´«ÊäÊı¾İ
+		}
+		if(j&IR_DISCON)//ÔÚTCPÄ£Ê½ÏÂSocket¶Ï¿ªÁ¬½Ó´¦Àí
+		{
+			Write_W5500_SOCK_1Byte(0,Sn_CR,CLOSE);//¹Ø±Õ¶Ë¿Ú,µÈ´ıÖØĞÂ´ò¿ªÁ¬½Ó 
+			Socket_Init(0);		//Ö¸¶¨Socket(0~7)³õÊ¼»¯,³õÊ¼»¯¶Ë¿Ú0
+			S0_State=0;//ÍøÂçÁ¬½Ó×´Ì¬0x00,¶Ë¿ÚÁ¬½ÓÊ§°Ü
+		}
+		if(j&IR_SEND_OK)//Socket0Êı¾İ·¢ËÍÍê³É,¿ÉÒÔÔÙ´ÎÆô¶¯S_tx_process()º¯Êı·¢ËÍÊı¾İ 
+		{
+			S0_Data|=S_TRANSMITOK;//¶Ë¿Ú·¢ËÍÒ»¸öÊı¾İ°üÍê³É 
+		}
+		if(j&IR_RECV)//Socket½ÓÊÕµ½Êı¾İ,¿ÉÒÔÆô¶¯S_rx_process()º¯Êı 
+		{
+			S0_Data|=S_RECEIVE;//¶Ë¿Ú½ÓÊÕµ½Ò»¸öÊı¾İ°ü
+		}
+		if(j&IR_TIMEOUT)//SocketÁ¬½Ó»òÊı¾İ´«Êä³¬Ê±´¦Àí 
+		{
+			Write_W5500_SOCK_1Byte(0,Sn_CR,CLOSE);// ¹Ø±Õ¶Ë¿Ú,µÈ´ıÖØĞÂ´ò¿ªÁ¬½Ó 			
+			S0_State=0;//ÍøÂçÁ¬½Ó×´Ì¬0x00,¶Ë¿ÚÁ¬½ÓÊ§°Ü
+		}
+	}
+
+	if(Read_W5500_1Byte(SIR) != 0) 
+		goto IntDispose;
+}
+
